@@ -812,6 +812,441 @@ function StoreProfileTab({
   }
 
   return (
+    <div className="overflow-hidden rounded-2xl border bg-card shadow-sm">
+        {listings.length === 0 ? (
+          <div className="flex flex-col items-center justify-center p-12 text-center">
+            <Package className="size-12 text-muted-foreground/60" />
+            <h3 className="mt-4 text-lg font-bold">Tu lista de publicaciones está vacía</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Comenzá agregando los productos de tu comercio para que los vecinos de Lavalle los encuentren.
+            </p>
+            <Button
+              onClick={() => setOpenAddModal(true)}
+              disabled={!storeActive}
+              className="mt-5 gap-2"
+            >
+              <PackagePlus className="size-4" /> Cargar primer producto
+            </Button>
+          </div>
+        ) : (
+          <Table>
+            <TableHeader className="bg-muted/40">
+              <TableRow>
+                <TableHead className="w-16">Foto</TableHead>
+                <TableHead>Producto</TableHead>
+                <TableHead className="w-32">Categoría</TableHead>
+                <TableHead className="w-36">Precio (ARS)</TableHead>
+                <TableHead className="w-32">Stock</TableHead>
+                <TableHead className="w-28 text-center">Estado</TableHead>
+                <TableHead className="w-40 text-right">Acciones</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {listings.map((item) => {
+                const currentPrice = getItemPrice(item.id, item.price);
+                const currentStock = getItemStock(item.id, item.stock);
+                const isOutOfStock = currentStock === 0;
+                const isRowModified = !!editedItems[item.id];
+                const isPaused = item.status === "paused" && !isOutOfStock;
+
+                return (
+                  <TableRow
+                    key={item.id}
+                    className={cn(
+                      "transition-colors",
+                      isRowModified && "bg-primary-soft/30",
+                      isOutOfStock && "bg-destructive/5",
+                    )}
+                  >
+                    <TableCell>
+                      <div className="size-12 overflow-hidden rounded-xl bg-muted">
+                        {item.imageUrl ? (
+                          <img
+                            src={item.imageUrl}
+                            alt={item.title}
+                            className="size-full object-cover"
+                          />
+                        ) : (
+                          <div className="grid size-full place-items-center text-muted-foreground">
+                            <ImageOff className="size-5" />
+                          </div>
+                        )}
+                      </div>
+                    </TableCell>
+
+                    <TableCell>
+                      <div className="font-semibold text-foreground line-clamp-1">{item.title}</div>
+                      <div className="text-xs text-muted-foreground">{item.location}</div>
+                    </TableCell>
+
+                    <TableCell>
+                      <span className="inline-block rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-foreground">
+                        {categoryLabel(item.category)}
+                      </span>
+                    </TableCell>
+
+                    <TableCell>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-semibold text-muted-foreground">$</span>
+                        <Input
+                          type="number"
+                          min={0}
+                          step="1"
+                          value={currentPrice}
+                          onChange={(e) => handlePriceChange(item.id, e.target.value, item.stock)}
+                          className="h-9 w-28 text-sm font-semibold"
+                        />
+                      </div>
+                    </TableCell>
+
+                    <TableCell>
+                      <div className="flex items-center gap-1.5">
+                        <Input
+                          type="number"
+                          min={0}
+                          step="1"
+                          value={currentStock}
+                          onChange={(e) => handleStockChange(item.id, e.target.value, item.price)}
+                          className={cn(
+                            "h-9 w-20 text-sm font-bold text-center",
+                            isOutOfStock && "border-destructive text-destructive font-black",
+                          )}
+                        />
+                        <span className="text-xs text-muted-foreground">u.</span>
+                      </div>
+                    </TableCell>
+
+                    <TableCell className="text-center">
+                      {isOutOfStock ? (
+                        <Badge variant="offer">Agotado</Badge>
+                      ) : isPaused ? (
+                        <Badge variant="outline" className="text-muted-foreground">
+                          Pausado
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline" className="border-emerald-500 text-emerald-600 bg-emerald-50">
+                          En stock
+                        </Badge>
+                      )}
+                    </TableCell>
+
+                    <TableCell className="text-right">
+                      <div className="flex items-center justify-end gap-1">
+                        {isRowModified && (
+                          <Button
+                            size="icon"
+                            variant="cta"
+                            className="size-8"
+                            onClick={() => handleSaveSingleRow(item.id)}
+                            title="Guardar esta fila"
+                          >
+                            <Check className="size-4" />
+                          </Button>
+                        )}
+                        <Button asChild size="icon" variant="ghost" className="size-8">
+                          <Link to="/aviso/$id" params={{ id: item.id }} title="Ver aviso">
+                            <Eye className="size-4" />
+                          </Link>
+                        </Button>
+                        <EditPhotosDialog listing={item} userId={userId} disabled={!storeActive} />
+                        <DeleteListingDialog listingId={item.id} title={item.title} imagePaths={item.imagePaths} userId={userId} />
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        )}
+      </div>
+
+      <AddProductModal
+        open={openAddModal}
+        onOpenChange={setOpenAddModal}
+        userId={userId}
+        defaultLocation={defaultLocation}
+      />
+    </div>
+  );
+}
+
+function AddProductModal({
+  open,
+  onOpenChange,
+  userId,
+  defaultLocation,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  userId: string;
+  defaultLocation: string;
+}) {
+  const queryClient = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const [photos, setPhotos] = useState<PhotoSlot[]>([]);
+  const [optimizing, setOptimizing] = useState(false);
+  const [category, setCategory] = useState<string>(CATEGORY_SLUGS[0] ?? "hogar");
+  const [soloPorHoy, setSoloPorHoy] = useState(false);
+
+  async function handleAddProduct(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    const title = String(form.get("title") ?? "").trim();
+    const price = Number(form.get("price"));
+    const stock = Number(form.get("stock") || 1);
+    const description = String(form.get("description") ?? "").trim();
+
+    if (!title || title.length < 3) {
+      toast.error("El nombre del producto debe tener al menos 3 caracteres");
+      return;
+    }
+    if (isNaN(price) || price < 0) {
+      toast.error("Ingresá un precio válido");
+      return;
+    }
+    if (!category) {
+      toast.error("Elegí una categoría");
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const { image_url, image_url_2, uploaded } = await uploadListingPhotos(userId, photos);
+      const finalDesc = updateDescriptionWithStock(description, stock);
+
+      const endOfDay = new Date();
+      endOfDay.setHours(23, 59, 59, 999);
+
+      const basePayload: Record<string, any> = {
+        user_id: userId,
+        title,
+        price: Math.round(price),
+        category,
+        location: defaultLocation || "Lavalle",
+        description: finalDesc,
+        image_url,
+        image_url_2,
+      };
+
+      const fullPayload = soloPorHoy
+        ? { ...basePayload, is_flash_today: true, expires_at: endOfDay.toISOString() }
+        : basePayload;
+
+      let { error: insertErr } = await supabase
+        .from("listings")
+        .insert(fullPayload as any)
+        .select("id")
+        .single();
+
+      if (insertErr && soloPorHoy && (insertErr.code === "PGRST204" || insertErr.message?.includes("column"))) {
+        const retry = await supabase
+          .from("listings")
+          .insert(basePayload as any)
+          .select("id")
+          .single();
+        insertErr = retry.error;
+      }
+
+      if (insertErr) {
+        await removeStoredPhotos(uploaded);
+        toast.error(`Error al publicar: ${insertErr.message}`);
+        return;
+      }
+
+      toast.success(
+        soloPorHoy
+          ? "Publicado en Solo por hoy (se borrará al terminar el día)"
+          : "Producto agregado a tus publicaciones",
+      );
+      await queryClient.invalidateQueries({ queryKey: ["my-listings", userId] });
+      await queryClient.invalidateQueries({ queryKey: ["listings"] });
+      onOpenChange(false);
+      setPhotos([]);
+      setSoloPorHoy(false);
+    } catch (err: any) {
+      toast.error(err?.message || "No se pudo agregar el producto");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Agregar producto</DialogTitle>
+          <DialogDescription>
+            Completá los datos para publicarlo en Mercado Popular.
+          </DialogDescription>
+        </DialogHeader>
+
+        <form onSubmit={handleAddProduct} className="space-y-4">
+          <div>
+            <Label className="text-xs font-semibold">Fotos del producto</Label>
+            <div className="mt-1.5">
+              <ListingPhotosPicker photos={photos} onChange={setPhotos} onBusyChange={setOptimizing} disabled={busy} />
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="prod-title" className="text-xs font-semibold">
+              Nombre del producto *
+            </Label>
+            <Input id="prod-title" name="title" placeholder="Ej: Caña de pescar, Pan Casero" required className="h-10" />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">Categoría *</Label>
+              <Select value={category} onValueChange={setCategory}>
+                <SelectTrigger className="h-10">
+                  <SelectValue placeholder="Elegí una categoría" />
+                </SelectTrigger>
+                <SelectContent>
+                  {CATEGORIES.map((cat) => (
+                    <SelectItem key={cat.slug} value={cat.slug}>
+                      {cat.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="prod-price" className="text-xs font-semibold">
+                Precio (ARS) *
+              </Label>
+              <Input id="prod-price" name="price" type="number" min={0} placeholder="1500" required className="h-10" />
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="prod-stock" className="text-xs font-semibold">
+              Cantidad en stock *
+            </Label>
+            <Input id="prod-stock" name="stock" type="number" min={0} defaultValue={1} required className="h-10" />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="prod-desc" className="text-xs font-semibold">
+              Descripción breve
+            </Label>
+            <Input id="prod-desc" name="description" placeholder="Detalles, estado, talle..." className="h-10" />
+          </div>
+
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-50/70 p-3 text-xs dark:bg-amber-950/30">
+            <input
+              type="checkbox"
+              checked={soloPorHoy}
+              onChange={(e) => setSoloPorHoy(e.target.checked)}
+              className="mt-0.5 size-4 accent-amber-600"
+            />
+            <div>
+              <span className="flex items-center gap-1 font-bold text-amber-900 dark:text-amber-200">
+                <Flame className="size-3.5 text-amber-600" /> Publicar en "Solo por hoy" (usados u ocasionales)
+              </span>
+              <span className="mt-0.5 block text-amber-800/80 dark:text-amber-300/80">
+                No requiere suscripción y se elimina automáticamente al terminar el día (23:59 hs).
+              </span>
+            </div>
+          </label>
+
+          <DialogFooter className="mt-6">
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              Cancelar
+            </Button>
+            <Button type="submit" variant="cta" disabled={busy || optimizing}>
+              {(busy || optimizing) && <Loader2 className="size-4 animate-spin" />}
+              {optimizing ? "Optimizando imagen..." : busy ? "Subiendo..." : "Publicar e ingresar"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function StoreProfileTab({
+  profile,
+  userId,
+  userEmail,
+}: {
+  profile: any;
+  userId: string;
+  userEmail: string;
+}) {
+  const queryClient = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const [logoFile, setLogoFile] = useState<File | null>(null);
+  const [logoPreview, setLogoPreview] = useState<string | null>(profile?.logo_url || null);
+  const [logoOptimizing, setLogoOptimizing] = useState(false);
+
+  async function onLogoChange(e: ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (!f) return;
+    setLogoOptimizing(true);
+    try {
+      const optimized = await optimizeImage(f);
+      setLogoFile(optimized);
+      setLogoPreview(URL.createObjectURL(optimized));
+    } catch (err) {
+      toast.error(err instanceof ImageOptimizeError ? err.message : "No pudimos optimizar la imagen");
+    } finally {
+      setLogoOptimizing(false);
+    }
+  }
+
+  async function handleSaveStoreData(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    const store = String(form.get("store") ?? "").trim();
+    const name = String(form.get("name") ?? "").trim();
+    const whatsapp = String(form.get("whatsapp") ?? "").trim();
+    const city = String(form.get("city") ?? "").trim();
+
+    if (!name) {
+      toast.error("Ingresá el nombre del titular o responsable");
+      return;
+    }
+    if (whatsapp && !isValidWhatsapp(whatsapp)) {
+      toast.error("WhatsApp inválido: usá código de país, ej. 5492615550101");
+      return;
+    }
+
+    setBusy(true);
+    try {
+      let logoUrl = profile?.logo_url || null;
+
+      if (logoFile) {
+        const path = `${userId}/logo_${Date.now()}.${extensionFor(logoFile)}`;
+        const { error: uploadErr } = await supabase.storage
+          .from(LISTING_BUCKET)
+          .upload(path, logoFile, { upsert: true, contentType: logoFile.type });
+        if (!uploadErr) {
+          const { data: urlData } = supabase.storage.from(LISTING_BUCKET).getPublicUrl(path);
+          logoUrl = urlData.publicUrl;
+        }
+      }
+
+      await saveMyProfile(userId, {
+        store_name: store || null,
+        display_name: name.slice(0, 80),
+        whatsapp: whatsapp ? normalizeWhatsapp(whatsapp) : null,
+        city: city || null,
+        logo_url: logoUrl,
+      });
+
+      await queryClient.invalidateQueries({ queryKey: ["my-profile", userId] });
+      toast.success("¡Datos de Mi Tienda guardados con éxito!");
+    } catch {
+      toast.error("No pudimos guardar los datos de Mi Tienda");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
     <div className="max-w-2xl rounded-3xl border bg-card p-6 shadow-sm sm:p-8">
       <div className="mb-6 flex items-center gap-3">
         <span className="grid size-12 place-items-center rounded-2xl bg-secondary text-secondary-foreground shadow-sm">
